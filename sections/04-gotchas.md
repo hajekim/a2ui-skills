@@ -24,6 +24,8 @@ with Google ADK, a2ui-agent-sdk, and Veo on Cloud Run.
 | IndentationError after cleanup | [#13 Debug cleanup](#13-indentationerror-after-removing-debug-code) |
 | `a2ui-agent-sdk` crashes | [#14 SDK version](#14-a2ui-agent-sdk-024-crash-bug) |
 | Video 404 after polling | [#15 URL overwrite](#15-video-404-after-status-poll) |
+| `Failed to validate example ... {} is not of type 'array'` | [#16 Example validation](#16-example-validation-crashes-session-init) |
+| `No API key provided` on Cloud Run (works locally) | [#17 Vertex AI env var](#17-google_genai_use_vertexai-missing-on-cloud-run) |
 
 ---
 
@@ -391,3 +393,64 @@ job["video_url"] = f"/video/{job_id}"  # ← overwrites base64 with HTTP URL
 stored = job.get("video_url", "")
 response_url = f"/video/{job_id}" if stored.startswith("data:") else stored
 ```
+
+---
+
+## #16 Example Validation Crashes Session Init
+
+**Symptom:** First request to the deployed agent fails with:
+```
+Failed to validate example .../examples/image_video_catalog/0.8/image_result.json:
+Validation failed: {} is not of type 'array'
+```
+
+**Root cause:** `agent_executor.py` calls `schema_manager.load_examples(catalog, validate=True)`
+during session initialization. The SDK's validator checks v0.8 example files against
+the catalog JSON schema, but the v0.8 example format (`beginRendering`, `surfaceUpdate`)
+doesn't match what the schema expects, causing a `ValueError` that crashes the session
+before the first LLM call.
+
+**Fix:** Change `validate=True` to `validate=False` in the `load_examples` call in
+`agent_executor.py`. Example payloads are hints for the LLM, not live UI messages —
+actual A2UI payload validation already happens separately in `send_a2ui_json_to_client`.
+
+```python
+# Wrong — crashes if examples don't match the catalog schema exactly
+examples = schema_manager.load_examples(a2ui_catalog, validate=True)
+
+# Correct — loads examples without strict schema validation
+examples = schema_manager.load_examples(a2ui_catalog, validate=False)
+```
+
+---
+
+## #17 `GOOGLE_GENAI_USE_VERTEXAI` Missing on Cloud Run
+
+**Symptom:** Agent works perfectly locally but on Cloud Run returns:
+```
+No API key was provided. Please pass a valid API key.
+Learn how to create an API key at https://ai.google.dev/gemini-api/docs/api-key.
+```
+
+**Root cause:** Locally, `GOOGLE_GENAI_USE_VERTEXAI=true` is set in `.env` or shell.
+Without it, the `google-genai` SDK defaults to Gemini API (requires API key) instead
+of Vertex AI (uses service account auth). Cloud Run deployments only have the env vars
+explicitly passed in `--set-env-vars` — `.env` files are not read.
+
+**Fix:** Add `GOOGLE_GENAI_USE_VERTEXAI=true` to the `--set-env-vars` in the deploy
+command. Also verify `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION=global` are set.
+
+```bash
+gcloud run deploy my-agent \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=my-project,GOOGLE_CLOUD_LOCATION=global,GOOGLE_GENAI_USE_VERTEXAI=true"
+```
+
+In a Makefile:
+```makefile
+deploy:
+    gcloud run deploy my-agent \
+        --set-env-vars "GOOGLE_CLOUD_PROJECT=$(GOOGLE_CLOUD_PROJECT),GOOGLE_CLOUD_LOCATION=global,GOOGLE_GENAI_USE_VERTEXAI=true"
+```
+
+The service account attached to the Cloud Run service must have `roles/aiplatform.user`
+to call Vertex AI — no API key needed when `GOOGLE_GENAI_USE_VERTEXAI=true`.

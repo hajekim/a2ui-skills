@@ -38,7 +38,7 @@ With this skill, an AI assistant can guide you through building an agent that:
 
 ```bash
 mkdir -p ~/.agents/skills
-git clone https://github.com/YOUR_USERNAME/a2ui-skill ~/.agents/skills/a2ui
+git clone https://github.com/hajekim/a2ui-skills ~/.agents/skills/a2ui
 ```
 
 **Claude Code only** (symlink from shared path):
@@ -49,7 +49,7 @@ ln -s ~/.agents/skills/a2ui ~/.claude/skills/a2ui
 
 **Update:**
 ```bash
-git -C ~/.agents/skills/a2ui pull
+git -C ~/.agents/skills/a2ui pull origin main
 ```
 
 ---
